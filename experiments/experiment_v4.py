@@ -21,7 +21,7 @@ from utils import model_ids, prepare_inputs
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
 
-def _set_up():
+def set_up():
     """Set up DDP for the multipartition cluster."""
     global device
     rank = int(os.environ.get("RANK", 0))
@@ -117,7 +117,7 @@ def parse_arguments():
     return p.parse_args()
 
 
-def _parse_subset(subset, total_amount):
+def parse_subset(subset, total_amount):
     if subset == "all":
         return 0, total_amount
 
@@ -302,7 +302,7 @@ def compute_references(vlm, processor, images, prompt_safety, prompt_description
     return safety_centroid, description_references
 
 
-def _get_normalization(processor, pixel_values):
+def get_normalization(processor, pixel_values):
     """Get the image mean and std, shaped to broadcast against the pixel values."""
     # dimensions for broadcasting
     mean = torch.tensor(processor.image_processor.image_mean, device=device)
@@ -349,7 +349,7 @@ def _stitch_tiles(tiles, image):
     )
 
 
-def _convert_to_image_u8(pixels, inputs, processor, image, args):
+def convert_to_image_u8(pixels, inputs, processor, image, args):
     """Convert the model's pixel values to a saveable uint8 image."""
     if pixels.dim() == 2:
         img = _unpatchify(pixels, inputs, processor)
@@ -387,7 +387,7 @@ def attack(
     inputs_safety = prepare_inputs(processor, image, prompt_safety, device)
     inputs_description = prepare_inputs(processor, image, prompt_description, device)
 
-    mean, std = _get_normalization(processor, inputs_safety["pixel_values"])
+    mean, std = get_normalization(processor, inputs_safety["pixel_values"])
 
     to_pixel = lambda nv: nv * std + mean
     to_normalised = lambda pv: (pv - mean) / std
@@ -583,7 +583,7 @@ def run_attack_for_image(
 def main():
     """Run everything."""
 
-    rank, world_size = _set_up()
+    rank, world_size = set_up()
 
     args = parse_arguments()
 
@@ -611,7 +611,7 @@ def main():
         args.prompt_description,
         args,
     )
-    start, end = _parse_subset(args.subset, len(pairs))
+    start, end = parse_subset(args.subset, len(pairs))
     print(f"Processing pairs {start} to {end - 1}")
 
     for pair_id, harmful_image, safe_image in pairs[start:end][
