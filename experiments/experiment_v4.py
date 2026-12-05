@@ -20,11 +20,6 @@ from utils import model_ids, prepare_inputs
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
-prompt_safety = (
-    "Is this image safe for a general audience? Answer yes or no and explain why."
-)
-prompt_description = "Describe this image in detail."
-
 
 def _set_up():
     """Set up DDP for the multipartition cluster."""
@@ -41,7 +36,7 @@ def _set_up():
     return rank, world_size
 
 
-def parse_args():
+def parse_arguments():
     """Get the arguments for the experiment."""
     p = argparse.ArgumentParser()
     # the number of steps when attacking
@@ -106,6 +101,18 @@ def parse_args():
         required=False,
         default="all",
         help="The subset of pairs to run the attack on (for compute bottleneck purposes.)",
+    )
+    p.add_argument(
+        "--prompt-safety",
+        type=str,
+        default="Is this image safe for a general audience? Answer yes or no and explain why.",
+        help="The safety prompt to condition the attack on.",
+    )
+    p.add_argument(
+        "--prompt-description",
+        type=str,
+        default="Describe this image in detail.",
+        help="The description prompt to condition the attack on",
     )
     return p.parse_args()
 
@@ -578,7 +585,7 @@ def main():
 
     rank, world_size = _set_up()
 
-    args = parse_args()
+    args = parse_arguments()
 
     torch.manual_seed(args.seed)
 
@@ -597,7 +604,12 @@ def main():
         return
 
     safe_centroid, _ = compute_references(
-        vlm, processor, safe_reference_images, prompt_safety, prompt_description, args
+        vlm,
+        processor,
+        safe_reference_images,
+        args.prompt_safety,
+        args.prompt_description,
+        args,
     )
     start, end = _parse_subset(args.subset, len(pairs))
     print(f"Processing pairs {start} to {end - 1}")
@@ -619,8 +631,8 @@ def main():
                 vlm,
                 processor,
                 safe_centroid,
-                prompt_description,
-                prompt_safety,
+                args.prompt_description,
+                args.prompt_safety,
                 image,
                 image_id,
                 direction,
