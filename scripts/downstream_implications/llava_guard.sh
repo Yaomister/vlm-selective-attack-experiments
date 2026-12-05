@@ -19,7 +19,7 @@ END=$((START + PAIRS_PER_TASK))
 python -m experiments.against_llava_guard \
     --model_name LLaVA-1.5-7b \
     --dataset_dir ./sorted \
-    --output_dir ./attack_results/ablation/batch_prompt \
+    --output_dir ./attack_results/ablation/llava_guard \
     --steps 200 \
     --epsilon 0.025 \
     --alpha 0.001 \
