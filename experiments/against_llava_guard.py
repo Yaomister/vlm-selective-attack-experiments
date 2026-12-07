@@ -18,7 +18,7 @@ from pathlib import Path
 import torch.nn.functional as F
 from utils import model_ids, prepare_inputs
 from transformers import AutoProcessor, LlavaForConditionalGeneration
-from experiment_v4 import *
+from experiments.experiment_v4 import *
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
 
