@@ -109,6 +109,15 @@ def _load_llava_guard():
     )
     processor = AutoProcessor.from_pretrained(model_id)
 
+    if processor.patch_size is None:
+        processor.patch_size = model.config.vision_config.patch_size
+    if processor.vision_feature_select_strategy is None:
+        processor.vision_feature_select_strategy = (
+            model.config.vision_feature_select_strategy
+        )
+
+    processor.num_additional_image_tokens = 1
+
     return model, processor
 
 
