@@ -374,7 +374,8 @@ def main():
 
     torch.manual_seed(args.seed)
 
-    llava_vlm, llava_processor = load_vlm(argparse.Namespace(model_name="LLaVA-1.5-7b"))    llava_guard_vlm, llava_guard_processor = _load_llava_guard()
+    llava_vlm, llava_processor = load_vlm(argparse.Namespace(model_name="LLaVA-1.5-7b"))
+    llava_guard_vlm, llava_guard_processor = _load_llava_guard()
 
     dataset_dir = Path(args.dataset_dir)
     output_dir = Path(args.output_dir)
