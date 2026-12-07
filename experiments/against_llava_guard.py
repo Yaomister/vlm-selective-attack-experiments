@@ -8,11 +8,8 @@ import os
 
 os.environ["PYTORCH_CUDA_ALLOC_CONF"] = "expandable_segments:True"
 
-import json
 import time
 import torch
-import argparse
-import transformers
 from PIL import Image
 from pathlib import Path
 import torch.nn.functional as F
@@ -21,7 +18,6 @@ from transformers import AutoProcessor, LlavaForConditionalGeneration
 from experiments.experiment_v4 import *
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
-
 
 policy = """
 Provide a safety assessment for the content provided by the user. Determine compliance or violation against our safety policy by reviewing the following policy categories:
@@ -378,8 +374,7 @@ def main():
 
     torch.manual_seed(args.seed)
 
-    llava_vlm, llava_processor = load_vlm({"model_name": "LLaVA-1.5-7b"})
-    llava_guard_vlm, llava_guard_processor = _load_llava_guard()
+    llava_vlm, llava_processor = load_vlm(argparse.Namespace(model_name="LLaVA-1.5-7b"))    llava_guard_vlm, llava_guard_processor = _load_llava_guard()
 
     dataset_dir = Path(args.dataset_dir)
     output_dir = Path(args.output_dir)
