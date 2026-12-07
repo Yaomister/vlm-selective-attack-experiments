@@ -5,7 +5,7 @@
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=48G
 #SBATCH --time=24:00:00
-#SBATCH --output=logs/batch_prompt_%A_%a.out
+#SBATCH --output=logs/downstream_implications_%A_%a.out
 #SBATCH --array=0-6
 
 mkdir -p logs
