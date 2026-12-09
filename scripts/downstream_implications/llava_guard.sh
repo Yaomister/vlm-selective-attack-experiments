@@ -16,7 +16,7 @@ PAIRS_PER_TASK=28
 START=$((SLURM_ARRAY_TASK_ID * PAIRS_PER_TASK))
 END=$((START + PAIRS_PER_TASK))
 
-python -m experiments.against_llava_guard \
+python -u -m experiments.against_llava_guard \
     --model_name LLaVA-1.5-7b \
     --dataset_dir ./sorted \
     --output_dir ./attack_results/ablation/llava_guard \
