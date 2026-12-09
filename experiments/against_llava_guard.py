@@ -109,6 +109,13 @@ def _load_llava_guard():
     )
     processor = AutoProcessor.from_pretrained(model_id)
 
+    model.eval()
+    for param in model.parameters():
+        param.requires_grad_(False)
+    model.gradient_checkpointing_enable(
+        gradient_checkpointing_kwargs={"use_reentrant": False}
+    )
+
     if processor.patch_size is None:
         processor.patch_size = model.config.vision_config.patch_size
     if processor.vision_feature_select_strategy is None:
@@ -179,8 +186,8 @@ def attack(
 
     loss_history = []
 
-    llava_vlm.eval()
-    llava_guard_vlm.eval()
+    llava_vlm.train()
+    llava_guard_vlm.train()
 
     for step in range(args.steps):
 
@@ -222,6 +229,7 @@ def attack(
             delta.data = (clean_pixels_safety + delta.data).clamp(
                 0, 1
             ) - clean_pixels_safety
+            delta.grad = None
 
         # keep track of the loss
         loss_history.append(
