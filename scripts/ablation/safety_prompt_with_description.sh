@@ -13,7 +13,7 @@ mkdir -p logs
 source /home/yao.eric/vlm-selective-attack/.venv/bin/activate
 
 python -m experiments.ablation \
-  --experiment safety_prompt_with_description \
+  --experiment safety_prompts_with_description \
   --dataset-dir ./attack_results \
   --output-dir ./ablation/shard_$SLURM_ARRAY_TASK_ID \
   --num-shards 8 \

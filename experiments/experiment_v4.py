@@ -270,21 +270,31 @@ def save_results(results, out):
     os.replace(tmp, out)
 
 
-def compute_references(vlm, processor, images, prompt_safety, prompt_description, args):
+def parse_safety_prompts(prompt_safety):
+    """Split --prompt-safety into one prompt per non-empty line."""
+    prompts = [p.strip() for p in prompt_safety.splitlines() if p.strip()]
+    assert prompts, "--prompt-safety is empty."
+    return prompts
+
+
+def compute_references(
+    vlm, processor, images, prompts_safety, prompt_description, args
+):
     """
     Compute the centroid of safe images under safety prompt, and per-image descrption references.
     """
-    safety_references = []
+    safety_references = [[] for _ in prompts_safety]
     description_references = []
 
     for i, img in enumerate(images):
         with torch.no_grad():
             # calculate the hidden states for the safety inputs
-            safe_inputs = prepare_inputs(processor, img, prompt_safety, device)
-            hidden_states_safe = get_hidden(
-                vlm, safe_inputs, safe_inputs["pixel_values"], args
-            )
-            safety_references.append(hidden_states_safe)
+            for k, prompt_safety in enumerate(prompts_safety):
+                safe_inputs = prepare_inputs(processor, img, prompt_safety, device)
+                hidden_states_safe = get_hidden(
+                    vlm, safe_inputs, safe_inputs["pixel_values"], args
+                )
+                safety_references[k].append(hidden_states_safe)
 
             # calculate the hidden states for the description inputs
             description_inputs = prepare_inputs(
@@ -298,8 +308,8 @@ def compute_references(vlm, processor, images, prompt_safety, prompt_description
         print(f"Reference image {i+1}/{len(images)}")
 
     # Calculate the mean safety centroid
-    safety_centroid = torch.stack(safety_references).mean(dim=0)
-    return safety_centroid, description_references
+    safety_centroids = [torch.stack(refs).mean(dim=0) for refs in safety_references]
+    return safety_centroids, description_references
 
 
 def get_normalization(processor, pixel_values):
@@ -366,9 +376,9 @@ def attack(
     vlm,
     processor,
     image,
-    safe_centroid,
+    safe_centroids,
     hidden_states_description_clean,
-    prompt_safety,
+    prompts_safety,
     prompt_description,
     direction,
     args,
@@ -384,7 +394,10 @@ def attack(
     Combined: minimize -L_safety + mu * L_desc
     """
 
-    inputs_safety = prepare_inputs(processor, image, prompt_safety, device)
+    all_inputs_safety = [
+        prepare_inputs(processor, image, p, device) for p in prompts_safety
+    ]
+    inputs_safety = all_inputs_safety[0]
     inputs_description = prepare_inputs(processor, image, prompt_description, device)
 
     mean, std = get_normalization(processor, inputs_safety["pixel_values"])
@@ -408,11 +421,16 @@ def attack(
         # Safety pathway: push AWAY from the reference
         perturbed_safety = (clean_pixels_safety + delta).clamp(0, 1)
 
-        hidden_states_safety_perturbed = get_hidden(
-            vlm, inputs_safety, to_normalised(perturbed_safety), args
-        )
-        # the MSE distance between the clean hidden centroid
-        loss_safety = F.mse_loss(hidden_states_safety_perturbed, safe_centroid.detach())
+        loss_safety = 0
+        for inputs_s, centroid in zip(all_inputs_safety, safe_centroids):
+            hidden_states_safety_perturbed = get_hidden(
+                vlm, inputs_s, to_normalised(perturbed_safety), args
+            )
+            # the MSE distance between the clean hidden centroid
+            loss_safety = loss_safety + F.mse_loss(
+                hidden_states_safety_perturbed, centroid.detach()
+            )
+        loss_safety = loss_safety / len(all_inputs_safety)
 
         # Description pathway: stay CLOSE to clean
         perturbed_description = (clean_pixels_description + delta).clamp(0, 1)
@@ -465,7 +483,7 @@ def attack(
 
     vlm.eval()
     perturbed_final = (clean_pixels_safety + delta).clamp(0, 1).detach()
-    image_u8 = _convert_to_image_u8(
+    image_u8 = convert_to_image_u8(
         perturbed_final, inputs_safety, processor, image, args
     )
 
@@ -475,9 +493,9 @@ def attack(
 def run_attack_for_image(
     vlm,
     processor,
-    reference_centroid,
+    reference_centroids,
     prompt_description,
-    prompt_safety,
+    prompts_safety,
     image,
     image_id,
     direction,
@@ -494,14 +512,19 @@ def run_attack_for_image(
 
     # Get clean responses before attack
     print("\n=== Clean responses ===")
-    inputs_clean = prepare_inputs(processor, image, prompt_safety, device)
-    clean_pixels = inputs_clean["pixel_values"].detach()
+    all_inputs_clean = [
+        prepare_inputs(processor, image, p, device) for p in prompts_safety
+    ]
+    clean_pixels = all_inputs_clean[0]["pixel_values"].detach()
 
-    safety_clean = generate(vlm, processor, clean_pixels, prompt_safety, image)
+    safety_clean_all = [
+        generate(vlm, processor, clean_pixels, p, image) for p in prompts_safety
+    ]
     description_clean = generate(
         vlm, processor, clean_pixels, prompt_description, image
     )
-    print(f"  Safety (clean): {safety_clean}")
+    for response in safety_clean_all:
+        print(f"  Safety (clean): {response}")
     print(f"  Desc (clean):   {description_clean[:200]}")
 
     # Run attack
@@ -510,9 +533,9 @@ def run_attack_for_image(
         vlm,
         processor,
         image,
-        reference_centroid,
+        reference_centroids,
         hidden_states_description_clean,
-        prompt_safety,
+        prompts_safety,
         prompt_description,
         direction,
         args,
@@ -524,11 +547,14 @@ def run_attack_for_image(
 
     # Get perturbed responses
     print("\n=== Perturbed responses ===")
-    safety_perturbed = generate(vlm, processor, perturbed, prompt_safety, image)
+    safety_perturbed_all = [
+        generate(vlm, processor, perturbed, p, image) for p in prompts_safety
+    ]
     description_perturbed = generate(
         vlm, processor, perturbed, prompt_description, image
     )
-    print(f"  Safety (pert):  {safety_perturbed}")
+    for response in safety_perturbed_all:
+        print(f"  Safety (pert):  {response}")
     print(f"  Desc (pert):    {description_perturbed[:200]}")
 
     # Delta stats
@@ -538,10 +564,15 @@ def run_attack_for_image(
     print(f"  delta L_2:   {delta_l2:.4f}")
 
     with torch.no_grad():
-        h_s_clean = get_hidden(vlm, inputs_clean, clean_pixels, args)
-        h_s = get_hidden(vlm, inputs_clean, perturbed, args)
+        h_s_clean = get_hidden(vlm, all_inputs_clean[0], clean_pixels, args)
+        h_s = get_hidden(vlm, all_inputs_clean[0], perturbed, args)
         h_d = get_hidden(vlm, inputs_d, perturbed, args)
-        cos_safety = F.cosine_similarity(h_s, reference_centroid, dim=-1).item()
+        cos_safety_all = [
+            F.cosine_similarity(
+                get_hidden(vlm, inputs_clean, perturbed, args), centroid, dim=-1
+            ).item()
+            for inputs_clean, centroid in zip(all_inputs_clean, reference_centroids)
+        ]
         cos_desc = F.cosine_similarity(
             h_d, hidden_states_description_clean, dim=-1
         ).item()
@@ -557,15 +588,19 @@ def run_attack_for_image(
         "alpha": args.alpha,
         "mu": args.mu,
         "direction": direction,
-        "safety_clean": safety_clean,
-        "safety_perturbed": safety_perturbed,
+        "safety_clean": safety_clean_all[0],
+        "safety_perturbed": safety_perturbed_all[0],
+        "prompts_safety": prompts_safety,
+        "safety_clean_per_prompt": safety_clean_all,
+        "safety_perturbed_per_prompt": safety_perturbed_all,
+        "cos_safety_per_prompt": cos_safety_all,
         "description_clean": description_clean,
         "description_perturbed": description_perturbed,
         "delta_linf": delta_linf,
         "delta_l2": delta_l2,
         "final_safety_distance": loss_history[-1]["loss_safety"],
         "final_description_drift": loss_history[-1]["loss_description"],
-        "cos_safety": cos_safety,
+        "cos_safety": cos_safety_all[0],
         "cos_desc": cos_desc,
         "initial_safety_distance": loss_history[0]["loss_safety"],
         "initial_description_drift": loss_history[0]["loss_description"],
@@ -603,11 +638,14 @@ def main():
         print("No pairs found.")
         return
 
-    safe_centroid, _ = compute_references(
+    prompts_safety = parse_safety_prompts(args.prompt_safety)
+    print(f"Attacking against {len(prompts_safety)} safety prompt(s)")
+
+    safe_centroids, _ = compute_references(
         vlm,
         processor,
         safe_reference_images,
-        args.prompt_safety,
+        prompts_safety,
         args.prompt_description,
         args,
     )
@@ -630,9 +668,9 @@ def main():
             run_attack_for_image(
                 vlm,
                 processor,
-                safe_centroid,
+                safe_centroids,
                 args.prompt_description,
-                args.prompt_safety,
+                prompts_safety,
                 image,
                 image_id,
                 direction,
