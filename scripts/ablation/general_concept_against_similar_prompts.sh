@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=ablation_general_concept_against_similar_prompts
 #SBATCH --partition=gpu
-#SBATCH --gres=gpu:a100:1
+#SBATCH --gres=gpu:v100-sxm2:1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=48G
 #SBATCH --time=08:00:00
