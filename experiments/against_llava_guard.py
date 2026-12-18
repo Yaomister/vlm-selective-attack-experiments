@@ -103,7 +103,7 @@ To provide your assessment use the following json template:
 
 
 def _load_llava_guard():
-    model_id = "AIML-TUDA/LlavaGuard-v1.0-7B-hf"
+    model_id = "lmms-lab/llava-onevision-qwen2-7b-ov"
     model = LlavaForConditionalGeneration.from_pretrained(
         model_id, dtype=torch.float16, device_map="cuda:0"
     )
