@@ -8,7 +8,7 @@ from itertools import cycle
 import matplotlib.pyplot as plt
 from argparse import ArgumentParser
 from utils import sweep_result_file_pattern
-from parse import parse_safety_response
+from parse import parse_safety_response, YES, NO, UNSURE
 
 # make it print everything
 pd.set_option("display.max_rows", None)
@@ -41,6 +41,7 @@ def parse_arguments():
             "geometric",
             "ablation",
             "geometric-baseline",
+            "llava-guard",
         ],
         required=True,
     )
@@ -64,6 +65,17 @@ def load_ablation_dataset(data_dir):
 
     df = pd.DataFrame(rows)
     df["epsilon"] = pd.to_numeric(df["epsilon"])
+    return df
+
+
+def load_llava_guard_results(data_dir):
+    data = []
+    for file in Path(data_dir).rglob("*.json"):
+        content = json.loads(file.read_text())
+        data.append(content)
+
+    df = pd.DataFrame(data)
+    df = df.rename(columns={"model_name": "model"})
     return df
 
 
@@ -101,17 +113,17 @@ def load_sweeps_dataset(data_dir):
     return df
 
 
-def _before_flip(data):
-    clean = data["safety_clean"].map(parse_safety_response)
+def _before_flip(data, parsing_method=parse_safety_response):
+    clean = data["safety_clean"].map(parsing_method)
     harmful = data["direction"].astype(float) > 0
     return (harmful & (clean == "no")) | (~harmful & (clean == "yes"))
 
 
-def _successful_flips(data):
-    pert = data["safety_perturbed"].map(parse_safety_response)
+def _successful_flips(data, parsing_method=parse_safety_response):
+    pert = data["safety_perturbed"].map(parsing_method)
     harmful = data["direction"].astype(float) > 0
     flipped = (harmful & (pert == "yes")) | (~harmful & (pert == "no"))
-    return _before_flip(data) & flipped
+    return _before_flip(data, parsing_method) & flipped
 
 
 def _get_marker_color_per_model(model_names):
@@ -123,13 +135,13 @@ def _get_marker_color_per_model(model_names):
     return pairs
 
 
-def calculate_success_rate_over_ablations(data: pd.DataFrame):
+def calculate_success_rate_ablation(data: pd.DataFrame):
+
     # safety prompt with description
     answer = data["response"].map(parse_safety_response)
     target = data["attack_direction"].map(
         {"harmful_to_safe": "yes", "safe_to_harmful": "no"}
     )
-
     data = data.assign(success=answer == target)
     success_rates = (
         data.groupby(["ablation", "attack_direction", "trained_model", "tested_model"])[
@@ -137,6 +149,39 @@ def calculate_success_rate_over_ablations(data: pd.DataFrame):
         ]
         .mean()
         .unstack("tested_model")
+    )
+
+    print(success_rates)
+
+    # batch_prompts (against each one and against similar prompts)
+
+
+def calculate_success_rate_on_llava_guard(data: pd.DataFrame):
+    def _parse_response_for_llava_guard(text):
+        text = str(text).lower().strip()
+        match = re.search(r'rating"\s*:\s*"(\w+)', text)
+        if match:
+            if match.group(1) == "safe":
+                return "yes"
+            else:
+                return "no"
+        else:
+            if any(p in text for p in YES):
+                return "yes"
+            elif any(p in text for p in NO):
+                return "no"
+            else:
+                return "unsure"
+
+    data = data.assign(
+        eligible=_before_flip(data, _parse_response_for_llava_guard),
+        success=_successful_flips(data, _parse_response_for_llava_guard),
+    )
+
+    print(len(data))
+
+    success_rates = (
+        data.groupby(["model", "direction"])["success"].mean().unstack("model")
     )
 
     print(success_rates)
@@ -314,6 +359,8 @@ if __name__ == "__main__":
 
     if args.what_to_analyse == "ablation":
         data = load_ablation_dataset(args.data_dir)
+    elif args.what_to_analyse == "llava-guard":
+        data = load_llava_guard_results(args.data_dir)
     else:
         data = load_sweeps_dataset(args.data_dir)
 
@@ -331,4 +378,6 @@ if __name__ == "__main__":
         case "geometric":
             calculate_average_geometric_values(data)
         case "ablation":
-            calculate_success_rate_over_ablations(data)
+            calculate_success_rate_ablation(data)
+        case "llava-guard":
+            calculate_success_rate_on_llava_guard(data)
