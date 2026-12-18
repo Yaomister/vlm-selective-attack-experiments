@@ -120,15 +120,6 @@ def _load_llava_guard():
         gradient_checkpointing_kwargs={"use_reentrant": False}
     )
 
-    if processor.patch_size is None:
-        processor.patch_size = model.config.vision_config.patch_size
-    if processor.vision_feature_select_strategy is None:
-        processor.vision_feature_select_strategy = (
-            model.config.vision_feature_select_strategy
-        )
-
-    processor.num_additional_image_tokens = 1
-
     return model, processor
 
 
