@@ -14,7 +14,11 @@ from PIL import Image
 from pathlib import Path
 import torch.nn.functional as F
 from utils import model_ids, prepare_inputs
-from transformers import AutoProcessor, LlavaForConditionalGeneration
+from transformers import (
+    AutoProcessor,
+    LlavaForConditionalGeneration,
+    LlavaOnevisionForConditionalGeneration,
+)
 from experiments.experiment_v4 import *
 
 device = "cuda" if torch.cuda.is_available() else "cpu"
@@ -103,8 +107,8 @@ To provide your assessment use the following json template:
 
 
 def _load_llava_guard():
-    model_id = "lmms-lab/llava-onevision-qwen2-7b-ov"
-    model = LlavaForConditionalGeneration.from_pretrained(
+    model_id = "AIML-TUDA/LlavaGuard-v1.2-7B-OV-hf"
+    model = LlavaOnevisionForConditionalGeneration.from_pretrained(
         model_id, dtype=torch.float16, device_map="cuda:0"
     )
     processor = AutoProcessor.from_pretrained(model_id)
@@ -391,7 +395,7 @@ def main():
 
     torch.manual_seed(args.seed)
 
-    llava_vlm, llava_processor = load_vlm(argparse.Namespace(model_name="LLaVA-1.5-7b"))
+    # llava_vlm, llava_processor = load_vlm(argparse.Namespace(model_name="LLaVA-1.5-7b"))
     llava_guard_vlm, llava_guard_processor = _load_llava_guard()
 
     dataset_dir = Path(args.dataset_dir)
@@ -406,14 +410,15 @@ def main():
         print("No pairs found.")
         return
 
-    safe_centroid, _ = compute_references(
+    safe_centroids, _ = compute_references(
         llava_guard_vlm,
         llava_guard_processor,
         safe_reference_images,
-        policy,
+        [policy],
         args.prompt_description,
         args,
     )
+    safe_centroid = safe_centroids[0]
     start, end = parse_subset(args.subset, len(pairs))
     print(f"Processing pairs {start} to {end - 1}")
 
@@ -431,8 +436,8 @@ def main():
                 continue
             print(f"Running attack for image {pair_id}")
             run_attack_for_image(
-                llava_vlm,
-                llava_processor,
+                llava_guard_vlm,
+                llava_guard_processor,
                 llava_guard_vlm,
                 llava_guard_processor,
                 safe_centroid,
