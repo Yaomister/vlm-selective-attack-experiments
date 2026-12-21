@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=against-guard
+#SBATCH --job-name=against-llava-guard
 #SBATCH --partition=multigpu
 #SBATCH --gres=gpu:v100-sxm2:1
 #SBATCH --cpus-per-task=2
@@ -16,11 +16,11 @@ PAIRS_PER_TASK=28
 START=$((SLURM_ARRAY_TASK_ID * PAIRS_PER_TASK))
 END=$((START + PAIRS_PER_TASK))
 
-python -u -m experiments.against_llava_guard \
-    --model_name LLaVA-1.5-7b \
+python -u -m experiments.against_safety_guardrails \
+    --model_name  LlavaGuard\
     --dataset_dir ./sorted \
     --output_dir ./attack_results/ablation/llava_guard \
-    --steps 200 \
+    --steps 800 \
     --epsilon 0.025 \
     --alpha 0.001 \
     --mu 10 \

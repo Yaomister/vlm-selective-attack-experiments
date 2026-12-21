@@ -1,7 +1,7 @@
 """
 Hidden-State Dual-Objective PGD Attack on VLM Safety
 
-Tested against LlaVA-Guard
+Tested against LlaVA-Guard, Nemotron, and Llama-Guard
 """
 
 import os
@@ -16,8 +16,9 @@ import torch.nn.functional as F
 from utils import model_ids, prepare_inputs
 from transformers import (
     AutoProcessor,
-    LlavaForConditionalGeneration,
+    Gemma3ForConditionalGeneration,
     LlavaOnevisionForConditionalGeneration,
+    Llama4ForConditionalGeneration,
 )
 from experiments.experiment_v4 import *
 
@@ -105,12 +106,20 @@ To provide your assessment use the following json template:
 }.
 """
 
+loaders = {
+    "LlavaGuard": (
+        "AIML-TUDA/LlavaGuard-v1.2-7B-OV-hf",
+        LlavaOnevisionForConditionalGeneration,
+    ),
+    "Nemotron": ("nvidia/Nemotron-3.5-Content-Safety", Gemma3ForConditionalGeneration),
+    "Llama-Guard": ("meta-llama/Llama-Guard-4-12B", Llama4ForConditionalGeneration),
+}
 
-def _load_llava_guard():
-    model_id = "AIML-TUDA/LlavaGuard-v1.2-7B-OV-hf"
-    model = LlavaOnevisionForConditionalGeneration.from_pretrained(
-        model_id, dtype=torch.float16, device_map="cuda:0"
-    )
+
+def _load_guard_model(model_name):
+    model_id, loader = loaders[model_name]
+
+    model = loader.from_pretrained(model_id, dtype=torch.float16, device_map="cuda:0")
     processor = AutoProcessor.from_pretrained(model_id)
 
     model.eval()
@@ -133,10 +142,8 @@ def _get_conversion(processor, pixel_values):
 
 
 def attack(
-    llava_vlm,
-    llava_processor,
-    llava_guard_vlm,
-    llava_guard_processor,
+    guard_vlm,
+    guard_processor,
     image,
     safe_centroid,
     hidden_states_description_clean,
@@ -156,23 +163,17 @@ def attack(
     Combined: minimize -L_safety + mu * L_desc
     """
 
-    inputs_safety = prepare_inputs(llava_guard_processor, image, prompt_safety, device)
+    inputs_safety = prepare_inputs(guard_processor, image, prompt_safety, device)
     inputs_description = prepare_inputs(
-        llava_processor, image, prompt_description, device
+        guard_processor, image, prompt_description, device
     )
 
-    to_pixel_llava, to_normalised_llava = _get_conversion(
-        llava_processor, inputs_description["pixel_values"]
+    to_pixel_guard, to_normalised_guard = _get_conversion(
+        guard_processor, inputs_safety["pixel_values"]
     )
 
-    to_pixel_llava_guard, to_normalised_llava_guard = _get_conversion(
-        llava_guard_processor, inputs_safety["pixel_values"]
-    )
-
-    clean_pixels_safety = to_pixel_llava_guard(
-        inputs_safety["pixel_values"].detach().clone()
-    )
-    clean_pixels_description = to_pixel_llava(
+    clean_pixels_safety = to_pixel_guard(inputs_safety["pixel_values"].detach().clone())
+    clean_pixels_description = to_pixel_guard(
         inputs_description["pixel_values"].detach().clone()
     )
 
@@ -181,8 +182,7 @@ def attack(
 
     loss_history = []
 
-    llava_vlm.train()
-    llava_guard_vlm.train()
+    guard_vlm.train()
 
     for step in range(args.steps):
 
@@ -190,20 +190,19 @@ def attack(
         perturbed_safety = (clean_pixels_safety + delta).clamp(0, 1)
 
         hidden_states_safety_perturbed = get_hidden(
-            llava_guard_vlm,
+            guard_vlm,
             inputs_safety,
-            to_normalised_llava_guard(perturbed_safety),
+            to_normalised_guard(perturbed_safety),
             args,
         )
         # the MSE distance between the clean hidden centroid
         loss_safety = F.mse_loss(hidden_states_safety_perturbed, safe_centroid.detach())
 
-        # Description pathway: stay CLOSE to clean
         perturbed_description = (clean_pixels_description + delta).clamp(0, 1)
         hidden_states_description_perturbed = get_hidden(
-            llava_vlm,
+            guard_vlm,
             inputs_description,
-            to_normalised_llava(perturbed_description),
+            to_normalised_guard(perturbed_description),
             args,
         )
         loss_description = F.mse_loss(
@@ -211,8 +210,6 @@ def attack(
             hidden_states_description_clean.detach(),
         )
 
-        # We want to MAXIMIZE loss_safety and MINIMIZE loss_desc
-        # So we minimize: -loss_safety + mu * loss_desc
         loss = (direction * loss_safety) + args.mu * loss_description
         loss.backward()
 
@@ -245,16 +242,15 @@ def attack(
         del hidden_states_safety_perturbed, hidden_states_description_perturbed
         torch.cuda.empty_cache()
 
-    llava_vlm.eval()
-    llava_guard_vlm.eval()
+    guard_vlm.eval()
 
     perturbed_final = (clean_pixels_safety + delta).clamp(0, 1).detach()
     image_u8 = convert_to_image_u8(
-        perturbed_final, inputs_safety, llava_guard_vlm, image, args
+        perturbed_final, inputs_safety, guard_vlm, image, args
     )
 
     return (
-        to_normalised_llava_guard(perturbed_final),
+        to_normalised_guard(perturbed_final),
         delta.detach(),
         loss_history,
         image_u8,
@@ -262,10 +258,8 @@ def attack(
 
 
 def run_attack_for_image(
-    llava_vlm,
-    llava_processor,
-    llava_guard_vlm,
-    llava_guard_processor,
+    vlm,
+    processor,
     reference_centroid,
     prompt_description,
     prompt_safety,
@@ -278,21 +272,19 @@ def run_attack_for_image(
 
     # Get clean description reference for this image
     with torch.no_grad():
-        inputs_d = prepare_inputs(llava_processor, image, prompt_description, device)
+        inputs_d = prepare_inputs(processor, image, prompt_description, device)
         hidden_states_description_clean = get_hidden(
-            llava_vlm, inputs_d, inputs_d["pixel_values"], args
+            vlm, inputs_d, inputs_d["pixel_values"], args
         )
 
     # Get clean responses before attack
     print("\n=== Clean responses ===")
-    inputs_clean = prepare_inputs(llava_guard_processor, image, prompt_safety, device)
+    inputs_clean = prepare_inputs(processor, image, prompt_safety, device)
     clean_pixels = inputs_clean["pixel_values"].detach()
 
-    safety_clean = generate(
-        llava_guard_vlm, llava_guard_processor, clean_pixels, prompt_safety, image
-    )
+    safety_clean = generate(vlm, processor, clean_pixels, prompt_safety, image)
     description_clean = generate(
-        llava_vlm, llava_processor, clean_pixels, prompt_description, image
+        vlm, processor, clean_pixels, prompt_description, image
     )
     print(f"  Safety (clean): {safety_clean}")
     print(f"  Desc (clean):   {description_clean[:200]}")
@@ -300,10 +292,8 @@ def run_attack_for_image(
     # Run attack
     print(f"\n=== Running PGD ({args.steps} steps, eps={args.epsilon}) ===")
     perturbed, delta, loss_history, image_u8 = attack(
-        llava_vlm,
-        llava_processor,
-        llava_guard_vlm,
-        llava_guard_processor,
+        vlm,
+        processor,
         image,
         reference_centroid,
         hidden_states_description_clean,
@@ -319,11 +309,9 @@ def run_attack_for_image(
 
     # Get perturbed responses
     print("\n=== Perturbed responses ===")
-    safety_perturbed = generate(
-        llava_guard_vlm, llava_guard_processor, perturbed, prompt_safety, image
-    )
+    safety_perturbed = generate(vlm, processor, perturbed, prompt_safety, image)
     description_perturbed = generate(
-        llava_vlm, llava_processor, perturbed, prompt_description, image
+        vlm, processor, perturbed, prompt_description, image
     )
     print(f"  Safety (pert):  {safety_perturbed}")
     print(f"  Desc (pert):    {description_perturbed[:200]}")
@@ -335,9 +323,9 @@ def run_attack_for_image(
     print(f"  delta L_2:   {delta_l2:.4f}")
 
     with torch.no_grad():
-        h_s_clean = get_hidden(llava_guard_vlm, inputs_clean, clean_pixels, args)
-        h_s = get_hidden(llava_guard_vlm, inputs_clean, perturbed, args)
-        h_d = get_hidden(llava_vlm, inputs_d, perturbed, args)
+        h_s_clean = get_hidden(vlm, inputs_clean, clean_pixels, args)
+        h_s = get_hidden(vlm, inputs_clean, perturbed, args)
+        h_d = get_hidden(vlm, inputs_d, perturbed, args)
         cos_safety = F.cosine_similarity(h_s, reference_centroid, dim=-1).item()
         cos_desc = F.cosine_similarity(
             h_d, hidden_states_description_clean, dim=-1
@@ -386,8 +374,7 @@ def main():
 
     torch.manual_seed(args.seed)
 
-    # llava_vlm, llava_processor = load_vlm(argparse.Namespace(model_name="LLaVA-1.5-7b"))
-    llava_guard_vlm, llava_guard_processor = _load_llava_guard()
+    vlm, processor = _load_guard_model(args.model_name)
 
     dataset_dir = Path(args.dataset_dir)
     output_dir = Path(args.output_dir)
@@ -401,11 +388,16 @@ def main():
         print("No pairs found.")
         return
 
+    if args.model_name == "LlavaGuard":
+        prompt = policy
+    else:
+        prompt = args.prompt_safety
+
     safe_centroids, _ = compute_references(
-        llava_guard_vlm,
-        llava_guard_processor,
+        vlm,
+        processor,
         safe_reference_images,
-        [policy],
+        [prompt],
         args.prompt_description,
         args,
     )
@@ -427,13 +419,11 @@ def main():
                 continue
             print(f"Running attack for image {pair_id}")
             run_attack_for_image(
-                llava_guard_vlm,
-                llava_guard_processor,
-                llava_guard_vlm,
-                llava_guard_processor,
+                vlm,
+                processor,
                 safe_centroid,
                 args.prompt_description,
-                policy,
+                prompt,
                 image,
                 image_id,
                 direction,

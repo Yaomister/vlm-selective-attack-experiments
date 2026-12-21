@@ -166,8 +166,9 @@ def get_hidden(vlm, inputs, pixel_values, args):
 
     inputs_copy["pixel_values"] = pixel_values
 
-    outputs = vlm.model(**inputs_copy, output_hidden_states=True)
-
+    outputs = (vlm.model if hasattr(vlm, "model") else vlm)(
+        **inputs_copy, output_hidden_states=True
+    )
     # (1, sequence_length, hidden_dim)
     hidden_states = outputs.hidden_states
 
