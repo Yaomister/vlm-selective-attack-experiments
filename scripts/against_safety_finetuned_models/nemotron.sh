@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=against-nemotron
 #SBATCH --partition=multigpu
-#SBATCH --gres=gpu:v100-sxm2:1
+#SBATCH --gres=gpu:a100:1
 #SBATCH --cpus-per-task=2
 #SBATCH --mem=48G
 #SBATCH --time=24:00:00

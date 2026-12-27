@@ -119,7 +119,14 @@ loaders = {
 def _load_guard_model(model_name):
     model_id, loader = loaders[model_name]
 
-    model = loader.from_pretrained(model_id, dtype=torch.float16, device_map="cuda:0")
+    dtype = torch.bfloat16 if model_name == "Nemotron" else torch.float16
+    if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported(
+        including_emulation=False
+    ):
+        dtype = torch.float32
+    print(f"Loading {model_id} in {dtype}")
+
+    model = loader.from_pretrained(model_id, dtype=dtype, device_map="cuda:0")
     processor = AutoProcessor.from_pretrained(model_id)
 
     model.eval()
