@@ -443,8 +443,6 @@ def attack(
             hidden_states_description_clean.detach(),
         )
 
-        # We want to MAXIMIZE loss_safety and MINIMIZE loss_desc
-        # So we minimize: -loss_safety + mu * loss_desc
         loss = (direction * loss_safety) + args.mu * loss_description
         loss.backward()
 
