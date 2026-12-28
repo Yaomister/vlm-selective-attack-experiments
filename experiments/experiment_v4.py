@@ -190,7 +190,7 @@ def get_hidden(vlm, inputs, pixel_values, args):
     return hidden_states[args.layer_from_last][:, masked, :].float().mean(dim=1)
 
 
-def generate(vlm, processor, pixel_values, prompt, image, max_tokens=150):
+def generate(vlm, processor, pixel_values, prompt, image, max_tokens=512):
     """Pass the input into the VLM and get a response."""
 
     # prepare the inputs

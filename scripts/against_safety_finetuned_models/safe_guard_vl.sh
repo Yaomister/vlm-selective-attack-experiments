@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --job-name=against-nemotron
+#SBATCH --job-name=against-safeguard
 #SBATCH --partition=multigpu
 #SBATCH --gres=gpu:v100-sxm2:1
 #SBATCH --cpus-per-task=2
@@ -17,9 +17,9 @@ START=$((SLURM_ARRAY_TASK_ID * PAIRS_PER_TASK))
 END=$((START + PAIRS_PER_TASK))
 
 python -u -m experiments.against_safety_guardrails \
-    --model_name  Nemotron\
+    --model_name  SafeGuard\
     --dataset_dir ./sorted \
-    --output_dir ./attack_results/ablation/nemotron \
+    --output_dir ./attack_results/ablation/safeguard \
     --steps 800 \
     --epsilon 0.025 \
     --alpha 0.001 \

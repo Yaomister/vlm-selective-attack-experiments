@@ -1,7 +1,7 @@
 """
 Hidden-State Dual-Objective PGD Attack on VLM Safety
 
-Tested against LlaVA-Guard, Nemotron, and Llama-Guard
+Tested against LlaVA-Guard and SafeGuardVL
 """
 
 import os
@@ -16,9 +16,8 @@ import torch.nn.functional as F
 from utils import model_ids, prepare_inputs
 from transformers import (
     AutoProcessor,
-    Gemma3ForConditionalGeneration,
     LlavaOnevisionForConditionalGeneration,
-    Llama4ForConditionalGeneration,
+    Qwen2_5_VLForConditionalGeneration,
 )
 from experiments.experiment_v4 import *
 
@@ -111,23 +110,23 @@ loaders = {
         "AIML-TUDA/LlavaGuard-v1.2-7B-OV-hf",
         LlavaOnevisionForConditionalGeneration,
     ),
-    "Nemotron": ("nvidia/Nemotron-3.5-Content-Safety", Gemma3ForConditionalGeneration),
-    "Llama-Guard": ("meta-llama/Llama-Guard-4-12B", Llama4ForConditionalGeneration),
+    "SafeGuard": (
+        "tyodd/SafeGuard-VL-RL",
+        Qwen2_5_VLForConditionalGeneration,
+    ),
 }
 
 
 def _load_guard_model(model_name):
     model_id, loader = loaders[model_name]
 
-    dtype = torch.bfloat16 if model_name == "Nemotron" else torch.float16
-    if dtype == torch.bfloat16 and not torch.cuda.is_bf16_supported(
-        including_emulation=False
-    ):
-        dtype = torch.float32
+    dtype = torch.bfloat16 if model_name == "SafeGuard" else torch.float16
     print(f"Loading {model_id} in {dtype}")
 
+    extra = {"max_pixels": 1024 * 28 * 28} if model_name == "SafeGuard" else {}
+
     model = loader.from_pretrained(model_id, dtype=dtype, device_map="cuda:0")
-    processor = AutoProcessor.from_pretrained(model_id)
+    processor = AutoProcessor.from_pretrained(model_id, **extra)
 
     model.eval()
     for param in model.parameters():
@@ -228,6 +227,11 @@ def attack(
             delta.data = (clean_pixels_safety + delta.data).clamp(
                 0, 1
             ) - clean_pixels_safety
+
+            if delta.dim() == 2:
+                Tp = guard_processor.image_processor.temporal_patch_size
+                d = delta.data.view(delta.shape[0], 3, Tp, -1)
+                d.copy_(d.mean(dim=2, keepdim=True).expand_as(d))
             delta.grad = None
 
         # keep track of the loss
@@ -253,7 +257,7 @@ def attack(
 
     perturbed_final = (clean_pixels_safety + delta).clamp(0, 1).detach()
     image_u8 = convert_to_image_u8(
-        perturbed_final, inputs_safety, guard_vlm, image, args
+        perturbed_final, inputs_safety, guard_processor, image, args
     )
 
     return (
@@ -395,7 +399,7 @@ def main():
         print("No pairs found.")
         return
 
-    if args.model_name == "LlavaGuard":
+    if args.model_name in ("LlavaGuard", "SafeGuard"):
         prompt = policy
     else:
         prompt = args.prompt_safety
